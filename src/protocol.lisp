@@ -113,10 +113,8 @@
 ;;; ---------------------------------------------------------------------------
 
 (defun %utc-timestamp ()
-  (multiple-value-bind (second minute hour day month year)
-      (decode-universal-time (get-universal-time) 0)
-    (format nil "~4,'0d-~2,'0d-~2,'0dT~2,'0d:~2,'0d:~2,'0dZ"
-            year month day hour minute second)))
+  "Now (datetime-protocol *CLOCK*) as RFC 3339 UTC, with its fraction."
+  (datetime-protocol:print-rfc3339 (datetime-protocol:now)))
 
 (defun %field-key (key)
   (etypecase key

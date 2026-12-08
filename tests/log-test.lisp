@@ -78,3 +78,12 @@
   (let ((line (capturing-log-output (out :async t :level :info)
                 (log-protocol:info "async hello"))))
     (ok (contains-substring-p "async hello" line))))
+
+(deftest timestamp-is-rfc3339-from-datetime-protocol
+  "log-protocol#10: datetime-protocol clock + PRINT-RFC3339, sub-second."
+  (let ((line (datetime-protocol:with-fixed-clock
+                  ((datetime-protocol:make-instant 1700000000 123000000))
+                (capturing-log-output (out)
+                  (log-protocol:info "stamped")))))
+    (ok (contains-substring-p "2023-11-14T22:13:20.123" line) line)
+    (ok (contains-substring-p "Z" line))))
