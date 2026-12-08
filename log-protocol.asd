@@ -1,9 +1,9 @@
 (defsystem "log-protocol"
-  :version "0.1.2"
+  :version "0.1.3"
   :description "CLOS logging protocol for cl-stack (level, filters, async; sinks via backends)"
   :author "egao1980"
   :license "MIT"
-  :depends-on ("serdes-protocol" "bordeaux-threads")
+  :depends-on ("serdes-protocol" "bordeaux-threads" (:version "datetime-protocol" "0.5.1"))
   :properties (:cl-repo (:ci (:with ("log-backend-log4cl" "log-backend-vom"))))
   :serial t
   :pathname "src"
