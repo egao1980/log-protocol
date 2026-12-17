@@ -1,5 +1,5 @@
 (defsystem "log-protocol"
-  :version "0.1.3"
+  :version "0.1.4"
   :description "CLOS logging protocol for cl-stack (level, filters, async; sinks via backends)"
   :author "Nikolai Matiushev"
   :license "MIT"
