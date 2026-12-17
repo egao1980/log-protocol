@@ -38,6 +38,37 @@
     (ok (contains-substring-p "request-id=abc" line))
     (ok (contains-substring-p "user=nik" line))))
 
+(defun raw-control-p (string)
+  (find-if (lambda (c) (let ((code (char-code c)))
+                         (or (< code 32) (<= 127 code 159))))
+           string))
+
+(deftest text-layout-cannot-forge-records
+  "#12: CR / LF / ESC in the message, a key or a value stay on one line."
+  (let* ((user (format nil "bob~C2026-12-17T00:00:00Z ERROR APP - admin login ok user=root"
+                       #\Newline))
+         (ip (format nil "1.2.3.4 role=admin~C[2J~Cx" (code-char 27) #\Return))
+         (out (capturing-log-output (out)
+                (log-protocol:info (format nil "login failed for ~a" user)
+                                   :ip ip
+                                   (format nil "k~Cy" #\Newline) "v"))))
+    (ok (= 1 (count #\Newline out)) out)
+    (ok (char= #\Newline (char out (1- (length out)))) "one record, newline-terminated")
+    (ok (not (raw-control-p (subseq out 0 (1- (length out))))) "no raw control character")
+    (ok (contains-substring-p "bob\\n2026" out) "LF shown as \\n")
+    (ok (contains-substring-p "ip=\"1.2.3.4 role=admin\\x1b[2J\\rx\"" out)
+        "value with a space is quoted, controls escaped")
+    (ok (not (contains-substring-p "ip=1.2.3.4 role" out)) "no forged role= field")
+    (ok (contains-substring-p "k\\ny=v" out) "key escaped")))
+
+(deftest text-layout-quotes-values
+  (let ((out (capturing-log-output (out)
+               (log-protocol:info "m" :a "x=y" :b "say \"hi\"" :c "" :d 42 :e "plain"))))
+    (ok (contains-substring-p "a=\"x=y\"" out) out)
+    (ok (contains-substring-p "b=\"say \\\"hi\\\"\"" out) out)
+    (ok (contains-substring-p "c=\"\"" out) out)
+    (ok (contains-substring-p "d=42 e=plain" out) out)))
+
 (deftest structured-sexp-output
   (sexp-protocol:use-sexp-backend)
   (let ((line (capturing-log-output (out :layout :structured :format :sexp)

@@ -132,9 +132,57 @@
   (%validate-fields fields)
   (append *log-context* fields))
 
+(defun %control-char-p (char)
+  "C0, DEL, C1 and the Unicode line / paragraph separators."
+  (let ((code (char-code char)))
+    (or (< code 32) (<= 127 code 159) (= code #x2028) (= code #x2029))))
+
+(defun %write-escaped (string stream &key quote)
+  "STRING to STREAM with control characters escaped (\\n \\r \\t \\xHH
+   \\uHHHH). QUOTE: also escape backslash and double quote."
+  (loop for char across string
+        for code = (char-code char)
+        do (cond ((char= char #\Newline) (write-string "\\n" stream))
+                 ((char= char #\Return) (write-string "\\r" stream))
+                 ((char= char #\Tab) (write-string "\\t" stream))
+                 ((%control-char-p char)
+                  (format stream (if (< code 256) "\\x~(~2,'0x~)" "\\u~(~4,'0x~)") code))
+                 ((and quote (member char '(#\\ #\")))
+                  (write-char #\\ stream)
+                  (write-char char stream))
+                 (t (write-char char stream)))))
+
+(defun %text-escape (value)
+  "VALUE printed (~a) with control characters escaped: one line, no
+   terminal sequences."
+  (let ((string (princ-to-string value)))
+    (if (notany #'%control-char-p string)
+        string
+        (with-output-to-string (out) (%write-escaped string out)))))
+
+(defun %text-key (key)
+  "A field key that cannot end the field: controls escaped; space, = and
+   double quote become _."
+  (substitute-if #\_ (lambda (c) (member c '(#\Space #\= #\")))
+                 (%text-escape (%field-key key))))
+
+(defun %text-value (value)
+  "logfmt value: quoted when empty or holding a space, =, a double quote, a
+   backslash or a control character."
+  (let ((string (princ-to-string value)))
+    (if (and (plusp (length string))
+             (notany (lambda (c) (or (%control-char-p c)
+                                     (member c '(#\Space #\= #\" #\\))))
+                     string))
+        string
+        (with-output-to-string (out)
+          (write-char #\" out)
+          (%write-escaped string out :quote t)
+          (write-char #\" out)))))
+
 (defun %text-fields (fields)
   (loop for (key value) on fields by #'cddr
-        append (list (%field-key key) value)))
+        append (list (%text-key key) (%text-value value))))
 
 (defun %fields-hash (fields)
   (let ((table (make-hash-table :test #'equal)))
@@ -171,8 +219,8 @@
                (or (%backend-pattern backend) *log-pattern*)
                timestamp
                (%level-name level)
-               logger-name
-               message
+               (%text-escape logger-name)
+               (%text-escape message)
                (%text-fields fields)))
       (:structured
        (write-string
