@@ -11,6 +11,8 @@ CLOS logging protocol for [cl-stack](https://github.com/egao1980/cl-stack).
 | [`log-backend-log4cl`](https://github.com/egao1980/log-backend-log4cl) | default backend (auto-select) |
 | [`log-backend-vom`](https://github.com/egao1980/log-backend-vom) | alternate (`use-vom-backend`) |
 
+With no backend configured (and in `configure` without `:stream` / `:file`), records go to **standard error**: the current `*error-output*` at each write, never standard output, which is the wire of a stdio JSON-RPC / MCP server. For standard output pass `:stream *standard-output*`.
+
 ## Quick use
 
 ```lisp

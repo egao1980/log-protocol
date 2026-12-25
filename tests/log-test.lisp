@@ -110,6 +110,65 @@
                 (log-protocol:info "async hello"))))
     (ok (contains-substring-p "async hello" line))))
 
+;;; Default sink: standard error. Standard output is the wire of a stdio JSON-RPC server.
+
+(defun call-with-captured-output (function)
+  "Call FUNCTION with no backend configured. Values: what it wrote to
+*STANDARD-OUTPUT* and to *ERROR-OUTPUT*."
+  (let ((log-protocol:*log-backend* nil)
+        (log-protocol:*log-context* nil)
+        (log-protocol:*log-layout* :text)
+        (log-protocol:*log-serdes-format* :json)
+        (log-protocol:*log-level* :info)
+        (log-protocol:*log-filters* nil)
+        (log-protocol:*log-async* nil)
+        (out (make-string-output-stream))
+        (err (make-string-output-stream)))
+    (let ((*standard-output* out)
+          (*error-output* err))
+      (funcall function))
+    (values (get-output-stream-string out)
+            (get-output-stream-string err))))
+
+(deftest-parametrize default-sink-is-standard-error
+    ((setup) :ids ("unconfigured" "configure" "constructor" "make-instance")
+     ((lambda ()))
+     ((lambda () (log-protocol:configure :level :info)))
+     ((lambda () (log-protocol:configure
+                  :backend (log-protocol:make-stream-log-backend))))
+     ((lambda () (log-protocol:configure
+                  :backend (make-instance 'log-protocol:stream-log-backend)))))
+  (multiple-value-bind (out err)
+      (call-with-captured-output (lambda ()
+                                   (funcall setup)
+                                   (log-protocol:warn "careful")))
+    (ok (string= "" out))
+    (ok (contains-substring-p "careful" err))
+    (ok (= 1 (count #\Newline err)))))
+
+(deftest default-sink-outlives-a-rebinding
+  (testing "a first record inside a rebinding of *error-output* does not pin that stream"
+    (let ((inner (make-string-output-stream)))
+      (multiple-value-bind (out err)
+          (call-with-captured-output
+           (lambda ()
+             (let ((*error-output* inner))
+               (log-protocol:warn "first"))
+             (ok (contains-substring-p "first" (get-output-stream-string inner)))
+             (close inner)
+             (log-protocol:warn "second")))
+        (ok (string= "" out))
+        (ok (contains-substring-p "second" err))))))
+
+(deftest explicit-stream-is-kept
+  (multiple-value-bind (out err)
+      (call-with-captured-output
+       (lambda ()
+         (log-protocol:configure :stream *standard-output*)
+         (log-protocol:warn "asked for")))
+    (ok (contains-substring-p "asked for" out))
+    (ok (string= "" err))))
+
 (deftest timestamp-is-rfc3339-from-datetime-protocol
   "log-protocol#10: datetime-protocol clock + PRINT-RFC3339, sub-second."
   (let ((line (datetime-protocol:with-fixed-clock
