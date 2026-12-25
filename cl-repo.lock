@@ -83,4 +83,4 @@
 ;;; the project files this lock was resolved from
 (:inputs
  (("log-protocol.asd"
-   "sha256:34956049a838fbb0f575beb2e5464de87f4ac09e65e49d8c6da8be0d04c21a53")))
+   "sha256:e5b7d527b358126132c9704ce227c04c83008b701c3f8a00e02bd0bf95006942")))

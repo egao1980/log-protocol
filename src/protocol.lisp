@@ -16,11 +16,18 @@
 (defclass log-backend () ()
   (:documentation "Base class for log-protocol backends. Appenders/sinks are backend config."))
 
+(defun %default-stream ()
+  "The sink when none is given: whatever *ERROR-OUTPUT* is at each write.
+Never standard output (the wire of a stdio JSON-RPC server). Not the stream
+itself: the default backend outlives a rebinding of *ERROR-OUTPUT*."
+  (make-synonym-stream '*error-output*))
+
 (defclass stream-log-backend (log-backend)
-  ((stream :initarg :stream :accessor backend-stream :initform *standard-output*)
+  ((stream :initarg :stream :accessor backend-stream :initform (%default-stream))
    (owns-stream :initarg :owns-stream :accessor %backend-owns-stream-p :initform nil)
    (pattern :initarg :pattern :accessor %backend-pattern :initform nil))
-  (:documentation "Minimal stream sink used by tests and as a default writer."))
+  (:documentation "Minimal stream sink used by tests and as a default writer.
+Without :STREAM it writes to the current *ERROR-OUTPUT*."))
 
 (defvar *log-backend* nil)
 (defvar *log-context* nil)
@@ -47,7 +54,8 @@
 (defgeneric backend-log (backend level logger-name message &key fields layout format)
   (:documentation "Write one record. LAYOUT/FORMAT override globals when non-nil (async capture)."))
 
-(defun make-stream-log-backend (&key (stream *standard-output*) owns-stream pattern)
+(defun make-stream-log-backend (&key (stream (%default-stream)) owns-stream pattern)
+  "A STREAM-LOG-BACKEND on STREAM (default: the current *ERROR-OUTPUT*)."
   (make-instance 'stream-log-backend
                  :stream stream
                  :owns-stream owns-stream
