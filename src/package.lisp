@@ -38,6 +38,7 @@
            #:log-warn
            #:log-fatal
 
-           #:log-misconfiguration))
+           #:log-misconfiguration
+           #:log-record))
 
 (in-package #:log-protocol)

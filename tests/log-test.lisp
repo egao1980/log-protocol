@@ -110,6 +110,62 @@
                 (log-protocol:info "async hello"))))
     (ok (contains-substring-p "async hello" line))))
 
+;;; Logger name: the package a call was compiled in, whatever *PACKAGE* is when it runs.
+
+(defpackage #:log-protocol/tests/library
+  (:use))
+
+(defun compile-in-library (form)
+  "A function of no arguments that runs FORM, compiled with the library package current."
+  (let ((*package* (find-package '#:log-protocol/tests/library)))
+    (compile nil `(lambda () ,form))))
+
+(defun call-in-application (function)
+  (let ((*package* (find-package '#:common-lisp-user)))
+    (funcall function)))
+
+(deftest-parametrize logger-is-the-compile-time-package
+    ((form)
+     ('(log-protocol:trace "hi" :n 1))
+     ('(log-protocol:debug "hi" :n 1))
+     ('(log-protocol:info "hi" :n 1))
+     ('(log-protocol:warn "hi" :n 1))
+     ('(log-protocol:log-error "hi" :n 1))
+     ('(log-protocol:fatal "hi" :n 1))
+     ('(log-protocol:log-trace "hi" :n 1))
+     ('(log-protocol:log-debug "hi" :n 1))
+     ('(log-protocol:log-info "hi" :n 1))
+     ('(log-protocol:log-warn "hi" :n 1))
+     ('(log-protocol:log-fatal "hi" :n 1)))
+  (let ((line (capturing-log-output (out)
+                (call-in-application (compile-in-library form)))))
+    (ok (contains-substring-p "LOG-PROTOCOL/TESTS/LIBRARY - hi n=1" line))
+    (ng (contains-substring-p "COMMON-LISP-USER" line))))
+
+(deftest filters-get-the-library-logger-name
+  (let ((line (capturing-log-output
+                  (out :filters (list (lambda (level logger msg fields)
+                                        (declare (ignore level msg fields))
+                                        (string/= logger "LOG-PROTOCOL/TESTS/LIBRARY"))))
+                (call-in-application (compile-in-library '(log-protocol:info "from library")))
+                (log-protocol:info "from tests"))))
+    (ng (contains-substring-p "from library" line))
+    (ok (contains-substring-p "LOG-PROTOCOL/TESTS - from tests" line))))
+
+(deftest function-values-log-as-the-current-package
+  (let ((line (capturing-log-output (out)
+                (call-in-application
+                 (lambda () (apply #'log-protocol:info "applied" (list :n 1)))))))
+    (ok (contains-substring-p "INFO COMMON-LISP-USER - applied n=1" line))))
+
+(deftest log-record-names-its-logger
+  (let ((line (capturing-log-output (out :level :info)
+                (log-protocol:with-context (:run 7)
+                  (log-protocol:log-record :warn "my-library" "chosen level" (list :n 1))
+                  (log-protocol:log-record :debug "my-library" "below the gate" '())))))
+    (ok (contains-substring-p "WARN my-library - chosen level run=7 n=1" line))
+    (ng (contains-substring-p "below the gate" line))))
+
 ;;; Default sink: standard error. Standard output is the wire of a stdio JSON-RPC server.
 
 (defun call-with-captured-output (function)

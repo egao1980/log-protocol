@@ -345,12 +345,14 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
         (backend-log backend level logger-name message
                      :fields fields :layout layout :format format))))
 
-(defun %log (level message fields)
-  (let ((fields (%merge-fields fields))
-        (logger (%default-logger-name)))
+(defun log-record (level logger-name message fields)
+  "Log MESSAGE with the plist FIELDS at LEVEL (:trace :debug :info :warn :error
+:fatal) as LOGGER-NAME, a string. For a caller that picks the level or builds the
+fields at run time; INFO and friends name the logger themselves."
+  (let ((fields (%merge-fields fields)))
     (when (and (level-enabled-p level)
-               (%filters-pass level logger message fields))
-      (%emit level logger message fields))))
+               (%filters-pass level logger-name message fields))
+      (%emit level logger-name message fields))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Configure / context / DX
@@ -403,35 +405,37 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
      (log-protocol::%validate-fields *log-context*)
      ,@body))
 
-(defun trace (message &rest fields)
-  (%log :trace message fields))
+(defmacro %define-level-function (name level)
+  "Define NAME to log at LEVEL. A direct call names the package it is compiled in as
+the logger, so a library's lines carry the library's name in any application.
+#'NAME cannot know its caller and uses *PACKAGE* at run time."
+  `(progn
+     (defun ,name (message &rest fields)
+       ,(format nil "Log MESSAGE with FIELDS (key value ...) at ~s. The logger is the package~@
+the call is compiled in; through APPLY or FUNCALL of the function object it is~@
+*PACKAGE* at run time: use LOG-RECORD there to name it." level)
+       (log-record ,level (%default-logger-name) message fields))
+     (define-compiler-macro ,name (message &rest fields)
+       (list 'log-record ,level (%default-logger-name) message (cons 'list fields)))))
 
-(defun debug (message &rest fields)
-  (%log :debug message fields))
+(%define-level-function trace :trace)
 
-(defun info (message &rest fields)
-  (%log :info message fields))
+(%define-level-function debug :debug)
 
-(defun warn (message &rest fields)
-  (%log :warn message fields))
+(%define-level-function info :info)
 
-(defun log-error (message &rest fields)
-  (%log :error message fields))
+(%define-level-function warn :warn)
 
-(defun fatal (message &rest fields)
-  (%log :fatal message fields))
+(%define-level-function log-error :error)
 
-(defun log-trace (message &rest fields)
-  (apply #'trace message fields))
+(%define-level-function fatal :fatal)
 
-(defun log-debug (message &rest fields)
-  (apply #'debug message fields))
+(%define-level-function log-trace :trace)
 
-(defun log-info (message &rest fields)
-  (apply #'info message fields))
+(%define-level-function log-debug :debug)
 
-(defun log-warn (message &rest fields)
-  (apply #'warn message fields))
+(%define-level-function log-info :info)
 
-(defun log-fatal (message &rest fields)
-  (apply #'fatal message fields))
+(%define-level-function log-warn :warn)
+
+(%define-level-function log-fatal :fatal)
