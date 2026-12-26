@@ -148,15 +148,18 @@
 
 (deftest default-sink-outlives-a-rebinding
   (testing "a first record inside a rebinding of *error-output* does not pin that stream"
-    (let ((inner (make-string-output-stream)))
+    (let ((inner (make-string-output-stream))
+          (first-record nil))
       (multiple-value-bind (out err)
           (call-with-captured-output
            (lambda ()
              (let ((*error-output* inner))
                (log-protocol:warn "first"))
-             (ok (contains-substring-p "first" (get-output-stream-string inner)))
+             (setf first-record (get-output-stream-string inner))
              (close inner)
              (log-protocol:warn "second")))
+        ;; Rove itself may write to standard output while reporting an assertion.
+        (ok (contains-substring-p "first" first-record))
         (ok (string= "" out))
         (ok (contains-substring-p "second" err))))))
 
