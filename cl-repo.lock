@@ -36,14 +36,14 @@
   "sha256:2ee2b7ba9d2cc298cb8d4556822c7aded9437e3ce080e1162f9da5c3a5ac0fd7"
   :registry "https://ghcr.io" :source-digest
   "sha256:6af83dd76a84d9f403397e6f9d2d8bc93ffa5bd4def3a86b965c2fbd8545dda5")
- (:system "log-backend-log4cl" :version "0.1.1" :index-digest
-  "sha256:500f6ec197aca180a4bbd655058f0cd4ca52eee4866d490d1310c867dda27ca6"
+ (:system "log-backend-log4cl" :version "0.2.0" :index-digest
+  "sha256:3522eb11d9b09b076b5a19e223392405a8062f4d34610a28ac71c7a9c058098c"
   :registry "https://ghcr.io" :source-digest
-  "sha256:fe91d41e271f2824e3ea218dc31ea1d1e50c55098c2b7ea916cb5aeb2a12cc71")
- (:system "log-backend-vom" :version "0.1.1" :index-digest
-  "sha256:120795f6d041a972e156fcbb99b7ac55fc8637d2dc55b4b85597c1620ad679ba"
+  "sha256:3877bb330bfc18c80a304de4a53e4f4fc4d355b6e98b0f972835c80880c6e537")
+ (:system "log-backend-vom" :version "0.2.0" :index-digest
+  "sha256:8972bc157331369b4129ad7a52a56884fb271c6dec68b445f7cec820b05b585d"
   :registry "https://ghcr.io" :source-digest
-  "sha256:5c5d3326317645a8beeffa6f376e1223bdd54ee9870b18643034b8376aeda936")
+  "sha256:4d53fdc35659e5c1b4842d3d802280cfef3881b00e0409e79cf5012e06bce816")
  (:system "log4cl" :version "1.1.4" :index-digest
   "sha256:8bd79d830cfbca376a714a518895e26a73f2b6ff1818eb8e432db6c15823522a"
   :registry "https://ghcr.io" :source-digest
@@ -83,4 +83,4 @@
 ;;; the project files this lock was resolved from
 (:inputs
  (("log-protocol.asd"
-   "sha256:e5b7d527b358126132c9704ce227c04c83008b701c3f8a00e02bd0bf95006942")))
+   "sha256:d0453f6818c1a7a163dd5b0678cdfda15110547cbc6b3df9978c0f32be6b34a6")))

@@ -166,6 +166,94 @@
     (ok (contains-substring-p "WARN my-library - chosen level run=7 n=1" line))
     (ng (contains-substring-p "below the gate" line))))
 
+;;; Redaction
+
+(defmacro with-redactors ((&rest redactors) &body body)
+  "BODY with only REDACTORS, each (function &key name), added."
+  `(let ((log-protocol:*log-redactors* nil))
+     ,@(loop for redactor in redactors
+             collect `(log-protocol:add-redactor ,@redactor))
+     ,@body))
+
+(deftest-parametrize redact-secrets-masks-fields
+    ((layout format async) :ids ("text" "structured" "text-async" "structured-async")
+     (:text :json nil)
+     (:structured :sexp nil)
+     (:text :json t)
+     (:structured :sexp t))
+  (let ((line (with-redactors (('log-protocol:redact-secrets))
+                (capturing-log-output (out :layout layout :format format :async async)
+                  (log-protocol:with-context (:session-token "ctx-hunter2")
+                    (log-protocol:info "login" :user "ann" :password "hunter2"))))))
+    (ng (contains-substring-p "hunter2" line))
+    (ok (contains-substring-p "[REDACTED]" line))
+    (ok (contains-substring-p "ann" line))
+    (ok (contains-substring-p "login" line))))
+
+(deftest-parametrize redact-secrets-key-names
+    ((key masked)
+     (:password t)
+     ("Password" t)
+     (:db-password t)
+     (:client-secret t)
+     (:secret-key t)
+     (:token t)
+     ("access_token" t)
+     ("Authorization" t)
+     ("X-Api-Key" t)
+     (:api-key t)
+     ("apikey" t)
+     (:user nil)
+     (:max-tokens nil)
+     (:tokenizer nil)
+     (:key nil)
+     (:message nil))
+  (ok (equal (if masked "[REDACTED]" 42)
+             (log-protocol:redact-secrets key 42))))
+
+(deftest redactors-see-the-message-as-message
+  (let ((line (with-redactors (((lambda (key value)
+                                  (if (and (eq key :message) (search "sk-" value))
+                                      "key removed"
+                                      value))))
+                (capturing-log-output (out)
+                  (log-protocol:info "using sk-123" :n 1)))))
+    (ok (contains-substring-p " - key removed n=1" line))
+    (ng (contains-substring-p "sk-123" line))))
+
+(deftest redactors-chain-newest-first
+  (let ((line (with-redactors (((lambda (key value) (if (eq key :n) (* value 10) value)))
+                               ((lambda (key value) (if (eq key :n) (1+ value) value))))
+                (capturing-log-output (out)
+                  (log-protocol:info "chain" :n 1)))))
+    (ok (contains-substring-p "n=20" line))))
+
+(deftest named-redactor-replace-and-remove
+  (with-redactors (((lambda (key value) (if (eq key :n) :first value)) :name :mask)
+                   ((lambda (key value) (if (eq key :n) :second value)) :name :mask))
+    (ok (= 1 (length log-protocol:*log-redactors*)))
+    (ok (contains-substring-p "n=SECOND" (capturing-log-output (out)
+                                           (log-protocol:info "masked" :n 1))))
+    (ok (log-protocol:remove-redactor :mask))
+    (ng (log-protocol:remove-redactor :mask))
+    (ok (contains-substring-p "n=1" (capturing-log-output (out)
+                                      (log-protocol:info "plain" :n 1))))))
+
+(deftest redaction-leaves-the-callers-data-alone
+  (let ((fields (list :password "hunter2")))
+    (with-redactors (('log-protocol:redact-secrets))
+      (capturing-log-output (out)
+        (log-protocol:log-record :info "app" "login" fields)))
+    (ok (equal '(:password "hunter2") fields))))
+
+(deftest failing-redactor-writes-nothing
+  (let ((line (with-redactors (((lambda (key value)
+                                  (declare (ignore key value))
+                                  (error "redactor broke"))))
+                (capturing-log-output (out)
+                  (ok (signals (log-protocol:info "login" :password "hunter2")))))))
+    (ok (string= "" line))))
+
 ;;; Default sink: standard error. Standard output is the wire of a stdio JSON-RPC server.
 
 (defun call-with-captured-output (function)
