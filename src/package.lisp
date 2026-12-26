@@ -14,6 +14,7 @@
            #:*log-serdes-format*
            #:*log-level*
            #:*log-filters*
+           #:*log-redactors*
            #:*log-async*
 
            #:level-enabled-p
@@ -21,11 +22,15 @@
            #:add-filter
            #:remove-filter
            #:clear-filters
+           #:add-redactor
+           #:remove-redactor
+           #:redact-secrets
            #:flush
            #:shutdown-async
 
            #:configure
            #:with-context
+           #:log-record
            #:trace
            #:debug
            #:info

@@ -38,6 +38,11 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
 (defvar *log-filters* nil
   "List of (name . fn) or bare fn. FN(level logger-name message fields) → generalized boolean.
    All must return true to emit. Empty = accept all.")
+
+(defvar *log-redactors* nil
+  "List of (name . fn) or bare fn, applied in order. FN(key value) → the value to log.
+   Called for each field, *LOG-CONTEXT* included, and for the message with key :MESSAGE.
+   Runs after the filters, before the async queue and any backend.")
 (defvar *log-async* nil
   "NIL = sync emit. T / :mailbox = queue + worker thread (protocol-owned).")
 
@@ -86,26 +91,31 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
 ;;; Filters (protocol)
 ;;; ---------------------------------------------------------------------------
 
-(defun %filter-fn (entry)
+(defun %hook-fn (entry)
   (if (consp entry) (cdr entry) entry))
 
-(defun %filter-name (entry)
+(defun %hook-name (entry)
   (when (consp entry) (car entry)))
+
+(defun %remove-hook (name hooks)
+  (remove name hooks :key #'%hook-name :test #'equal))
+
+(defun %add-hook (fn name hooks)
+  "HOOKS with FN in front; a hook already called NAME is replaced."
+  (check-type fn (or function symbol))
+  (if name
+      (acons name fn (%remove-hook name hooks))
+      (cons fn hooks)))
 
 (defun add-filter (fn &key name)
   "Push FN onto *LOG-FILTERS*. Optional NAME for REMOVE-FILTER. Returns FN."
-  (check-type fn (or function symbol))
-  (setf *log-filters*
-        (cons (if name (cons name fn) fn)
-              (if name
-                  (remove name *log-filters* :key #'%filter-name :test #'equal)
-                  *log-filters*)))
+  (setf *log-filters* (%add-hook fn name *log-filters*))
   fn)
 
 (defun remove-filter (name)
   "Remove named filter. Returns T when something was removed."
   (let ((before (length *log-filters*)))
-    (setf *log-filters* (remove name *log-filters* :key #'%filter-name :test #'equal))
+    (setf *log-filters* (%remove-hook name *log-filters*))
     (< (length *log-filters*) before)))
 
 (defun clear-filters ()
@@ -113,7 +123,7 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
 
 (defun %filters-pass (level logger-name message fields)
   (every (lambda (entry)
-           (funcall (%filter-fn entry) level logger-name message fields))
+           (funcall (%hook-fn entry) level logger-name message fields))
          *log-filters*))
 
 ;;; ---------------------------------------------------------------------------
@@ -139,6 +149,39 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
   (%validate-fields *log-context*)
   (%validate-fields fields)
   (append *log-context* fields))
+
+(defun add-redactor (fn &key name)
+  "Push FN onto *LOG-REDACTORS*. Optional NAME for REMOVE-REDACTOR. Returns FN.
+   FN(key value) returns the value to log; see *LOG-REDACTORS* and REDACT-SECRETS."
+  (setf *log-redactors* (%add-hook fn name *log-redactors*))
+  fn)
+
+(defun remove-redactor (name)
+  "Remove named redactor. Returns T when something was removed."
+  (let ((before (length *log-redactors*)))
+    (setf *log-redactors* (%remove-hook name *log-redactors*))
+    (< (length *log-redactors*) before)))
+
+(defun %redact (key value)
+  (dolist (entry *log-redactors* value)
+    (setf value (funcall (%hook-fn entry) key value))))
+
+(defun %redact-fields (fields)
+  "A fresh plist: the caller's list is never changed."
+  (loop for (key value) on fields by #'cddr
+        collect key
+        collect (%redact key value)))
+
+(defun redact-secrets (key value)
+  "Redactor: \"[REDACTED]\" when KEY names a secret, else VALUE. KEY does when its words
+(split at - and _, any case) include password, secret, token, authorization or
+api-key / apikey: :db-password and \"X-Api-Key\" do, :max-tokens does not. The value
+itself is not searched, nor is a list or table inside it."
+  (let ((words (format nil "-~a-" (substitute #\- #\_ (string-downcase (%field-key key))))))
+    (if (some (lambda (secret) (search secret words))
+              '("-password-" "-secret-" "-token-" "-authorization-" "-api-key-" "-apikey-"))
+        "[REDACTED]"
+        value)))
 
 (defun %control-char-p (char)
   "C0, DEL, C1 and the Unicode line / paragraph separators."
@@ -345,12 +388,16 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
         (backend-log backend level logger-name message
                      :fields fields :layout layout :format format))))
 
-(defun %log (level message fields)
-  (let ((fields (%merge-fields fields))
-        (logger (%default-logger-name)))
+(defun log-record (level logger-name message fields)
+  "Log MESSAGE with the plist FIELDS at LEVEL (:trace :debug :info :warn :error
+:fatal) as LOGGER-NAME, a string. For a caller that picks the level or builds the
+fields at run time; INFO and friends name the logger themselves."
+  (let ((fields (%merge-fields fields)))
     (when (and (level-enabled-p level)
-               (%filters-pass level logger message fields))
-      (%emit level logger message fields))))
+               (%filters-pass level logger-name message fields))
+      (if *log-redactors*
+          (%emit level logger-name (%redact :message message) (%redact-fields fields))
+          (%emit level logger-name message fields)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Configure / context / DX
@@ -403,35 +450,37 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
      (log-protocol::%validate-fields *log-context*)
      ,@body))
 
-(defun trace (message &rest fields)
-  (%log :trace message fields))
+(defmacro %define-level-function (name level)
+  "Define NAME to log at LEVEL. A direct call names the package it is compiled in as
+the logger, so a library's lines carry the library's name in any application.
+#'NAME cannot know its caller and uses *PACKAGE* at run time."
+  `(progn
+     (defun ,name (message &rest fields)
+       ,(format nil "Log MESSAGE with FIELDS (key value ...) at ~s. The logger is the package~@
+the call is compiled in; through APPLY or FUNCALL of the function object it is~@
+*PACKAGE* at run time: use LOG-RECORD there to name it." level)
+       (log-record ,level (%default-logger-name) message fields))
+     (define-compiler-macro ,name (message &rest fields)
+       (list 'log-record ,level (%default-logger-name) message (cons 'list fields)))))
 
-(defun debug (message &rest fields)
-  (%log :debug message fields))
+(%define-level-function trace :trace)
 
-(defun info (message &rest fields)
-  (%log :info message fields))
+(%define-level-function debug :debug)
 
-(defun warn (message &rest fields)
-  (%log :warn message fields))
+(%define-level-function info :info)
 
-(defun log-error (message &rest fields)
-  (%log :error message fields))
+(%define-level-function warn :warn)
 
-(defun fatal (message &rest fields)
-  (%log :fatal message fields))
+(%define-level-function log-error :error)
 
-(defun log-trace (message &rest fields)
-  (apply #'trace message fields))
+(%define-level-function fatal :fatal)
 
-(defun log-debug (message &rest fields)
-  (apply #'debug message fields))
+(%define-level-function log-trace :trace)
 
-(defun log-info (message &rest fields)
-  (apply #'info message fields))
+(%define-level-function log-debug :debug)
 
-(defun log-warn (message &rest fields)
-  (apply #'warn message fields))
+(%define-level-function log-info :info)
 
-(defun log-fatal (message &rest fields)
-  (apply #'fatal message fields))
+(%define-level-function log-warn :warn)
+
+(%define-level-function log-fatal :fatal)
