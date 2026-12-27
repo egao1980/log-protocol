@@ -470,12 +470,13 @@ fields at run time; INFO and friends name the logger themselves."
 (defmacro %define-level-function (name level)
   "Define NAME to log at LEVEL. A direct call names the package it is compiled in as
 the logger, so a library's lines carry the library's name in any application.
-#'NAME cannot know its caller and uses *PACKAGE* at run time."
+A function value cannot know its caller and uses *PACKAGE* at run time."
   `(progn
      (defun ,name (message &rest fields)
        ,(format nil "Log MESSAGE with FIELDS (key value ...) at ~s. The logger is the package~@
-the call is compiled in; through APPLY or FUNCALL of the function object it is~@
-*PACKAGE* at run time: use LOG-RECORD there to name it." level)
+the call is compiled in; through a function value it is *PACKAGE* at run time: use~@
+LOG-RECORD there to name it. A compiler may take FUNCALL or APPLY of #'~a for a~@
+direct call." level (string-downcase name))
        (log-record ,level (%default-logger-name) message fields))
      (define-compiler-macro ,name (message &rest fields)
        (list 'log-record ,level (%default-logger-name) message (cons 'list fields)))))

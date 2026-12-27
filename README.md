@@ -44,7 +44,7 @@ Structured:
 
 ## Logger name
 
-`info`, `warn` and friends log as the package the call is **compiled in**, so a library's lines carry the library's name in any application, and filters can match on it. Through `(apply #'stack-log:info ...)` the caller is unknown and the name is `*package*` at run time. When the level or the fields are computed, name the logger with `log-record`:
+`info`, `warn` and friends log as the package the call is **compiled in**, so a library's lines carry the library's name in any application, and filters can match on it. Through a function value (`info` kept in a variable, passed to `mapc`) the caller is unknown and the name is `*package*` at run time. `(funcall #'stack-log:info ...)` and `(apply #'stack-log:info ...)` can go either way: a compiler may turn them into a direct call, as CCL does for `(apply #'stack-log:info "m" (list :n 1))`. When the level or the fields are computed, name the logger with `log-record`:
 
 ```lisp
 (stack-log:log-record level "MY-LIBRARY" "request done" (list :status 200))
