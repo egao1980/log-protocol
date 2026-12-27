@@ -1,9 +1,9 @@
 (defsystem "log-protocol"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "CLOS logging protocol for cl-stack (level, filters, redaction, async; sinks via backends)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("serdes-protocol" "bordeaux-threads" (:version "datetime-protocol" "0.5.1"))
+  :depends-on ("serdes-protocol" "bordeaux-threads" (:version "datetime-protocol" "0.5.1") (:version "redaction-protocol" "0.1.0"))
   :properties (:cl-repo (:ci (:with ("log-backend-log4cl" "log-backend-vom"))))
   :serial t
   :pathname "src"

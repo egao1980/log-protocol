@@ -173,15 +173,25 @@ Without :STREAM it writes to the current *ERROR-OUTPUT*."))
         collect (%redact key value)))
 
 (defun redact-secrets (key value)
-  "Redactor: \"[REDACTED]\" when KEY names a secret, else VALUE. KEY does when its words
-(split at - and _, any case) include password, secret, token, authorization or
-api-key / apikey: :db-password and \"X-Api-Key\" do, :max-tokens does not. The value
-itself is not searched, nor is a list or table inside it."
-  (let ((words (format nil "-~a-" (substitute #\- #\_ (string-downcase (%field-key key))))))
-    (if (some (lambda (secret) (search secret words))
-              '("-password-" "-secret-" "-token-" "-authorization-" "-api-key-" "-apikey-"))
-        "[REDACTED]"
-        value)))
+  "Redactor for secrets, by the rules of redaction-protocol. VALUE becomes
+\"[REDACTED]\" when KEY names a secret (REDACTION-PROTOCOL:SECRET-KEY-P): :db-password,
+\"X-Api-Key\" and accessToken do, :max-tokens with a number does not. Secrets in any
+other string, the message included, are replaced in place (REDACT-TEXT). A list or
+vector that holds a secret is logged as its printed text, redacted; a table as a
+redacted copy."
+  (if (redaction-protocol:secret-key-p (%field-key key) :value value)
+      redaction-protocol:+redacted+
+      (typecase value
+        (string (redaction-protocol:redact-text value))
+        ((or cons (vector t))
+         (let* ((text (prin1-to-string value))
+                (clean (redaction-protocol:redact-text text)))
+           (if (string= text clean) value clean)))
+        (hash-table
+         (let ((copy (make-hash-table :test (hash-table-test value))))
+           (maphash (lambda (k v) (setf (gethash k copy) (redact-secrets k v))) value)
+           copy))
+        (t value))))
 
 (defun %control-char-p (char)
   "C0, DEL, C1 and the Unicode line / paragraph separators."
@@ -292,6 +302,9 @@ itself is not searched, nor is a list or table inside it."
 (defvar *%async-thread* nil)
 (defvar *%async-running* nil)
 
+(defvar *%async-writing* 0
+  "How many batches are taken from the queue and not yet written.")
+
 (defstruct log-event
   level logger-name message fields layout format backend)
 
@@ -301,28 +314,32 @@ itself is not searched, nor is a list or table inside it."
           *%async-cv* (bt2:make-condition-variable :name "log-protocol-async")
           *%async-queue* (list))))
 
+(defun %write-event (event)
+  (handler-case
+      (backend-log (log-event-backend event)
+                   (log-event-level event)
+                   (log-event-logger-name event)
+                   (log-event-message event)
+                   :fields (log-event-fields event)
+                   :layout (log-event-layout event)
+                   :format (log-event-format event))
+    (error (e)
+      (format *error-output* "~&log-protocol async emit failed: ~a~%" e))))
+
 (defun %async-worker ()
   (loop
     (let ((batch nil))
       (bt2:with-lock-held (*%async-lock*)
         (loop until (or (not *%async-running*) *%async-queue*)
               do (bt2:condition-wait *%async-cv* *%async-lock*))
-        (when *%async-queue*
-          (setf batch (nreverse *%async-queue*)
-                *%async-queue* nil))
-        (unless (or *%async-running* batch)
-          (return-from %async-worker)))
-      (dolist (event batch)
-        (handler-case
-            (backend-log (log-event-backend event)
-                         (log-event-level event)
-                         (log-event-logger-name event)
-                         (log-event-message event)
-                         :fields (log-event-fields event)
-                         :layout (log-event-layout event)
-                         :format (log-event-format event))
-          (error (e)
-            (format *error-output* "~&log-protocol async emit failed: ~a~%" e)))))))
+        (unless *%async-queue*
+          (return-from %async-worker))
+        (setf batch (nreverse *%async-queue*)
+              *%async-queue* nil)
+        (incf *%async-writing*))
+      (unwind-protect (mapc #'%write-event batch)
+        (bt2:with-lock-held (*%async-lock*)
+          (decf *%async-writing*))))))
 
 (defun %ensure-async-worker ()
   (%async-ensure-primitives)
@@ -339,8 +356,8 @@ itself is not searched, nor is a list or table inside it."
     (bt2:condition-notify *%async-cv*)))
 
 (defun flush (&key (timeout 5.0))
-  "Block until the async queue is empty (or TIMEOUT seconds). Sync mode = no-op.
-   Returns T if drained, NIL on timeout."
+  "Block until every queued record is written (or TIMEOUT seconds). Sync mode = no-op.
+   Returns T if all are, NIL on timeout."
   (unless *log-async*
     (return-from flush t))
   (%async-ensure-primitives)
@@ -348,7 +365,7 @@ itself is not searched, nor is a list or table inside it."
                      (floor (* timeout internal-time-units-per-second)))))
     (loop
       (bt2:with-lock-held (*%async-lock*)
-        (when (null *%async-queue*)
+        (when (and (null *%async-queue*) (zerop *%async-writing*))
           (return-from flush t)))
       (when (> (get-internal-real-time) deadline)
         (return-from flush nil))
