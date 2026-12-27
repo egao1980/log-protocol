@@ -41,20 +41,21 @@
 ;; #27: a stream that is slow between two writes, so that records would mix
 (deftest records-of-several-threads-stay-whole
   (uiop:with-temporary-file (:pathname file :type "log")
-    (with-open-file (out file :direction :output :if-exists :supersede)
-      (let* ((log-protocol:*log-backend* nil)
-             (log-protocol:*log-layout* :text)
-             (log-protocol:*log-serdes-format* :json)
-             (backend (log-protocol:configure :stream out)))
-        (mapc #'bt2:join-thread
-              (loop for i below 4
-                    collect (let ((i i))
-                              (bt2:make-thread
-                               (lambda ()
-                                 (dotimes (k 2000)
-                                   (log-protocol:backend-log
-                                    backend :info "THREADS" "whole record" :layout :text
-                                    :fields (list :writer i :number k :text "a b"))))))))))
+    (let* ((log-protocol:*log-backend* nil)
+           (log-protocol:*log-layout* :text)
+           (log-protocol:*log-serdes-format* :json)
+           (backend (log-protocol:configure :file file)))
+      (unwind-protect
+           (mapc #'bt2:join-thread
+                 (loop for i below 4
+                       collect (let ((i i))
+                                 (bt2:make-thread
+                                  (lambda ()
+                                    (dotimes (k 2000)
+                                      (log-protocol:backend-log
+                                       backend :info "THREADS" "whole record" :layout :text
+                                       :fields (list :writer i :number k :text "a b"))))))))
+        (close (log-protocol:backend-stream backend))))
     (let* ((lines (uiop:read-file-lines file))
            (whole (count-if (lambda (line)
                               (and (eql 0 (search "2" line))

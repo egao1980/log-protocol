@@ -456,7 +456,9 @@ fields at run time; INFO and friends name the logger themselves."
           (cond
             (backend backend)
             (file (make-stream-log-backend
-                   :stream (open file :direction :output :if-exists :append :if-does-not-exist :create)
+                   :stream (open file :direction :output :if-exists :append :if-does-not-exist :create
+                                 ;; CCL: a stream is its opener's alone unless asked (#27)
+                                 #+ccl :sharing #+ccl :lock)
                    :owns-stream t
                    :pattern pattern))
             (stream (make-stream-log-backend :stream stream :pattern pattern))
