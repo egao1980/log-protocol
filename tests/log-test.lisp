@@ -177,9 +177,12 @@
     (ok (contains-substring-p "LOG-PROTOCOL/TESTS - from tests" line))))
 
 (deftest function-values-log-as-the-current-package
-  (let ((line (capturing-log-output (out)
-                (call-in-application
-                 (lambda () (apply #'log-protocol:info "applied" (list :n 1)))))))
+  ;; A function in a variable: CCL compiles (apply #'info x (list ...)) as a
+  ;; direct call (#25).
+  (let* ((info (symbol-function 'log-protocol:info))
+         (line (capturing-log-output (out)
+                 (call-in-application
+                  (lambda () (apply info "applied" (list :n 1)))))))
     (ok (contains-substring-p "INFO COMMON-LISP-USER - applied n=1" line))))
 
 (deftest log-record-names-its-logger
