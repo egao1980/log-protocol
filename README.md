@@ -67,7 +67,13 @@ A redactor is a function of a key and a value that returns the value to log. It 
 (stack-log:remove-redactor :email)
 ```
 
-`redact-secrets` goes by key: `password`, `secret`, `token`, `authorization`, `api-key` / `apikey` as whole words, in any case (`:db-password`, `"X-Api-Key"`; `:max-tokens` is left alone). It does not search messages or look inside lists and tables. None is installed by default. An error in a redactor goes to the caller and the record is not written.
+`redact-secrets` (0.4.0) uses the rules of [redaction-protocol](https://github.com/egao1980/redaction-protocol):
+
+- A field with a secret key (`:db-password`, `"X-Api-Key"`, `accessToken`, `:cookie`) is logged as `[REDACTED]`; `:max-tokens 5` is left alone.
+- Secrets inside other strings and the message are replaced: `password=p1`, `postgres://u:p1@host`.
+- A list or vector that holds a secret is logged as its printed text, redacted. A table is logged as a redacted copy. Other objects are not looked into.
+
+None is installed by default. An error in a redactor goes to the caller and the record is not written.
 
 ## License
 

@@ -110,6 +110,30 @@
                 (log-protocol:info "async hello"))))
     (ok (contains-substring-p "async hello" line))))
 
+(defclass slow-backend (log-protocol:log-backend)
+  ((written :initform '() :accessor written)))
+
+(defmethod log-protocol:backend-log ((backend slow-backend) level logger message
+                                     &key fields layout format)
+  (declare (ignore level logger fields layout format))
+  (sleep 0.2)
+  (push message (written backend)))
+
+(deftest flush-waits-for-the-write
+  ;; #23: the worker has taken the record from the queue, the backend is not done
+  (let* ((backend (make-instance 'slow-backend))
+         (log-protocol:*log-backend* backend)
+         (log-protocol:*log-filters* nil)
+         (log-protocol:*log-async* t))
+    (unwind-protect
+         (progn
+           (log-protocol:log-record :error "app" "slow" nil)
+           (sleep 0.1)
+           (ok (null (log-protocol:flush :timeout 0)) "not written yet")
+           (ok (log-protocol:flush))
+           (ok (equal '("slow") (written backend))))
+      (log-protocol:shutdown-async))))
+
 ;;; Logger name: the package a call was compiled in, whatever *PACKAGE* is when it runs.
 
 (defpackage #:log-protocol/tests/library
@@ -210,6 +234,47 @@
      (:message nil))
   (ok (equal (if masked "[REDACTED]" 42)
              (log-protocol:redact-secrets key 42))))
+
+(deftest-parametrize redact-secrets-more-key-names
+    ;; #22
+    ((key value masked)
+     ("accessToken" "p1" t)
+     ("clientSecret" "p1" t)
+     (:cookie "p1" t)
+     (:passwd "p1" t)
+     (:credential "p1" t)
+     (:passphrase "p1" t)
+     (:private-key "p1" t)
+     (:passwords "p1" t)
+     (:secrets "p1" t)
+     (:refresh-tokens '("p1") t)
+     (:max-tokens 5 nil)
+     (:user "ann" nil))
+  (ok (equal (if masked "[REDACTED]" value)
+             (log-protocol:redact-secrets key value))))
+
+(deftest-parametrize redact-secrets-searches-values
+    ((value expected)
+     ("login password=p1" "login password=[REDACTED]")
+     ("postgres://u:p1@host/db" "postgres://u:[REDACTED]@host/db")
+     ("3 tokens used" "3 tokens used")
+     ('(:user "ann" :password "p1") "(:USER \"ann\" :PASSWORD \"[REDACTED]\")")
+     ('(:user "ann") '(:user "ann"))
+     (#(1 "token=p1") "#(1 \"token=[REDACTED])")
+     (#(1 2) #(1 2)))
+  (ok (equalp expected (log-protocol:redact-secrets :data value))))
+
+(deftest redact-secrets-in-messages-and-tables
+  (let ((table (make-hash-table :test 'equal)))
+    (setf (gethash "apiKey" table) "hunter2"
+          (gethash "user" table) "ann")
+    (let ((line (with-redactors (('log-protocol:redact-secrets))
+                  (capturing-log-output (out :layout :structured :format :sexp)
+                    (log-protocol:info "login password=hunter2" :data table)))))
+      (ng (contains-substring-p "hunter2" line))
+      (ok (contains-substring-p "login" line))
+      (ok (contains-substring-p "ann" line)))
+    (ok (equal "hunter2" (gethash "apiKey" table)) "the caller's table is unchanged")))
 
 (deftest redactors-see-the-message-as-message
   (let ((line (with-redactors (((lambda (key value)
