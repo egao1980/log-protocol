@@ -38,6 +38,34 @@
     (ok (contains-substring-p "request-id=abc" line))
     (ok (contains-substring-p "user=nik" line))))
 
+;; #27: a stream that is slow between two writes, so that records would mix
+(deftest records-of-several-threads-stay-whole
+  (uiop:with-temporary-file (:pathname file :type "log")
+    (let* ((log-protocol:*log-backend* nil)
+           (log-protocol:*log-layout* :text)
+           (log-protocol:*log-serdes-format* :json)
+           (backend (log-protocol:configure :file file)))
+      (unwind-protect
+           (mapc #'bt2:join-thread
+                 (loop for i below 4
+                       collect (let ((i i))
+                                 (bt2:make-thread
+                                  (lambda ()
+                                    (dotimes (k 2000)
+                                      (log-protocol:backend-log
+                                       backend :info "THREADS" "whole record" :layout :text
+                                       :fields (list :writer i :number k :text "a b"))))))))
+        (close (log-protocol:backend-stream backend))))
+    (let* ((lines (uiop:read-file-lines file))
+           (whole (count-if (lambda (line)
+                              (and (eql 0 (search "2" line))
+                                   (contains-substring-p " - whole record writer=" line)
+                                   (eql (- (length line) 5) (search "\"a b\"" line))
+                                   (= 1 (count #\Z line))))
+                            lines)))
+      (ok (= 8000 (length lines)))
+      (ok (= 8000 whole)))))
+
 (defun raw-control-p (string)
   (find-if (lambda (c) (let ((code (char-code c)))
                          (or (< code 32) (<= 127 code 159))))

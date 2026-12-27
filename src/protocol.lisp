@@ -25,7 +25,9 @@ itself: the default backend outlives a rebinding of *ERROR-OUTPUT*."
 (defclass stream-log-backend (log-backend)
   ((stream :initarg :stream :accessor backend-stream :initform (%default-stream))
    (owns-stream :initarg :owns-stream :accessor %backend-owns-stream-p :initform nil)
-   (pattern :initarg :pattern :accessor %backend-pattern :initform nil))
+   (pattern :initarg :pattern :accessor %backend-pattern :initform nil)
+   ;; one record at a time: a stream need not lock, a record is several writes (#27)
+   (lock :reader %backend-lock :initform (bt2:make-lock :name "log-protocol sink")))
   (:documentation "Minimal stream sink used by tests and as a default writer.
 Without :STREAM it writes to the current *ERROR-OUTPUT*."))
 
@@ -269,28 +271,28 @@ redacted copy."
 
 (defmethod backend-log ((backend stream-log-backend) level logger-name message
                         &key fields layout format)
-  (let* ((stream (backend-stream backend))
-         (timestamp (%utc-timestamp))
+  (let* ((timestamp (%utc-timestamp))
          (fields (or fields '()))
          (layout (or layout *log-layout*))
-         (format (or format *log-serdes-format*)))
-    (ecase layout
-      (:text
-       (format stream
-               (or (%backend-pattern backend) *log-pattern*)
-               timestamp
-               (%level-name level)
-               (%text-escape logger-name)
-               (%text-escape message)
-               (%text-fields fields)))
-      (:structured
-       (write-string
-        (serdes-protocol:encode
-         (%structured-record timestamp level logger-name message fields)
-         :format format)
-        stream)
-       (terpri stream)))
-    (finish-output stream)))
+         (format (or format *log-serdes-format*))
+         (record (ecase layout
+                   (:text
+                    (cl:format nil
+                               (or (%backend-pattern backend) *log-pattern*)
+                               timestamp
+                               (%level-name level)
+                               (%text-escape logger-name)
+                               (%text-escape message)
+                               (%text-fields fields)))
+                   (:structured
+                    (cl:format nil "~a~%"
+                               (serdes-protocol:encode
+                                (%structured-record timestamp level logger-name message fields)
+                                :format format)))))
+         (stream (backend-stream backend)))
+    (bt2:with-lock-held ((%backend-lock backend))
+      (write-string record stream)
+      (finish-output stream))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Async (protocol-owned mailbox; sinks stay on backend)
@@ -454,7 +456,9 @@ fields at run time; INFO and friends name the logger themselves."
           (cond
             (backend backend)
             (file (make-stream-log-backend
-                   :stream (open file :direction :output :if-exists :append :if-does-not-exist :create)
+                   :stream (open file :direction :output :if-exists :append :if-does-not-exist :create
+                                 ;; CCL: a stream is its opener's alone unless asked (#27)
+                                 #+ccl :sharing #+ccl :lock)
                    :owns-stream t
                    :pattern pattern))
             (stream (make-stream-log-backend :stream stream :pattern pattern))
